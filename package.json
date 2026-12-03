@@ -1,0 +1,37 @@
+{
+  "name": "@jrtilak/transcribe.md",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "typecheck": "wxt prepare && tsc --noEmit",
+    "test": "bun test",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@wxt-dev/module-react": "^1.2.2",
+    "typescript": "^7.0.2",
+    "wxt": "^0.21.5"
+  },
+  "description": "Export YouTube video and playlist transcripts to Markdown or plain text.",
+  "author": {
+    "name": "Tilak Thapa",
+    "email": "contact@jrtilak.dev",
+    "url": "https://github.com/jrTilak"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jrTilak/transcribe.md.git"
+  }
+}
