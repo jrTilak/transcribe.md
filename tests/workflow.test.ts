@@ -54,7 +54,7 @@ function mock(fn: (url: URL, body: any) => unknown) {
       typeof value === "string" ? value : JSON.stringify(value),
     );
   };
-  return youtube(fetcher as typeof fetch);
+  return youtube(fetcher as typeof fetch, async () => {});
 }
 const page = (data: unknown, player = {}) =>
   "var ytInitialData = " +
@@ -430,4 +430,104 @@ test("menu-less transcript panel is usable only for an unambiguous player track"
   await expect(
     service.transcript({ ...v, tracks: [track, french] }, track),
   ).rejects.toThrow("Selected caption track");
+});
+
+test("uses the page transcript when automatic selection fails and preserves explicit track choices", async () => {
+  for (const explicit of [true, false]) {
+    let opened = 0;
+    const output: string[] = [];
+    const r = await runExport(
+      {
+        ...job,
+        entries: [video],
+        choices: explicit ? { [id]: [english.key] } : {},
+      },
+      {
+        ...client,
+        transcript: async () => {
+          throw Error("Unavailable");
+        },
+      },
+      async (_, s) => {
+        output.push(s);
+      },
+      () => {},
+      async () => {
+        opened++;
+        return "Visible captions";
+      },
+    );
+    expect(opened).toBe(explicit ? 0 : 1);
+    expect(r.issues.length).toBe(explicit ? 1 : 0);
+    expect(output[0]?.includes("Visible captions")).toBe(!explicit);
+  }
+});
+
+test("a forbidden continuation recovers the full ordered browser list or reports the partial list", async () => {
+  const listed = [
+    { id, title: id },
+    { id: other.id, title: other.id },
+  ];
+  let calls = 0;
+  const fetcher = async (input: RequestInfo | URL) =>
+    String(input).includes("/playlist?")
+      ? new Response(
+          page({
+            playlistHeaderRenderer: {
+              numVideosText: { simpleText: "2 videos" },
+            },
+            playlistVideoListRenderer: { contents: [entry(id), continuation] },
+          }),
+        )
+      : (++calls, new Response(null, { status: 403 }));
+  const api = youtube(fetcher as typeof fetch, async () => {});
+  const full = await api.playlist("PL", async (source, count) => {
+    expect(source).toBe("PL");
+    expect(count).toBe(2);
+    return listed;
+  });
+  expect(full.entries).toEqual(listed);
+  expect(full.warning).toBeUndefined();
+  const partial = await api.playlist("PL", async () => listed.toReversed());
+  expect(partial.entries).toEqual(listed.slice(0, 1));
+  expect(partial.warning).toContain("1 of 2");
+  expect(calls).toBe(2);
+});
+
+test("modern DSA playlist header recovers all 163 entries when pagination ends at 100", async () => {
+  const rows = Array.from({ length: 163 }, (_, i) => ({
+    id: String(i + 1).padStart(11, "0"),
+    title: "Video " + (i + 1),
+  }));
+  const service = mock(() =>
+    page({
+      header: {
+        pageHeaderRenderer: {
+          content: {
+            pageHeaderViewModel: {
+              metadata: {
+                contentMetadataViewModel: {
+                  metadataRows: [
+                    { metadataParts: [{ text: { content: "163 videos" } }] },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+      playlistVideoListRenderer: {
+        contents: rows.slice(0, 100).map((row) => entry(row.id)),
+      },
+    }),
+  );
+  const recovered = await service.playlist("PL", async (_, expected) => {
+    expect(expected).toBe(163);
+    return rows;
+  });
+  expect(recovered.entries.map((e) => e.id)).toEqual(rows.map((e) => e.id));
+  expect(recovered.warning).toBeUndefined();
+  expect((await service.playlist("PL", async () => [])).warning).toContain(
+    "100 of 163",
+  );
 });

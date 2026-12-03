@@ -1,3 +1,9 @@
+import {
+  youtubeRequest,
+  YouTubeHttpError,
+  YouTubeCooldown,
+  sleep,
+} from "./youtube-request";
 import { origin, videoUrl, type Entry } from "./source";
 
 // YouTube embeds JSON inside script elements. Read the balanced object without executing page code.
@@ -63,16 +69,8 @@ export function preferred(tracks: Track[]) {
   );
 }
 
-export function youtube(request: typeof fetch = fetch) {
-  async function get(url: string, init?: RequestInit) {
-    const response = await request(url, {
-      credentials: "include",
-      signal: AbortSignal.timeout(30000),
-      ...init,
-    });
-    if (!response.ok) throw Error("YouTube returned HTTP " + response.status);
-    return response;
-  }
+export function youtube(request: typeof fetch = fetch, wait = sleep) {
+  const get = youtubeRequest(request, wait);
   async function page(url: string) {
     const html = await (await get(url + "&hl=en")).text();
     return {
@@ -163,6 +161,7 @@ export function youtube(request: typeof fetch = fetch) {
             params,
           });
       } catch (error) {
+        if (error instanceof YouTubeCooldown) throw error;
         result.captionIssue = [
           player?.playabilityStatus?.reason,
           String(error),
@@ -199,7 +198,7 @@ export function youtube(request: typeof fetch = fetch) {
           (e.segs ?? []).map((s: Node) => s.utf8).join(""),
         );
       } catch (error) {
-        if (!video.panelParams) throw error;
+        if (error instanceof YouTubeCooldown || !video.panelParams) throw error;
       }
     }
     if (!lines.some((s) => s.trim()) && (track.params || video.panelParams)) {
@@ -229,16 +228,29 @@ export function youtube(request: typeof fetch = fetch) {
     if (!text) throw Error("YouTube returned empty captions.");
     return text;
   }
-  async function playlist(id: string) {
+  async function playlist(
+    id: string,
+    readPage?: (id: string, expected?: number) => Promise<Entry[]>,
+  ) {
     const { data, context } = await page(origin + "/playlist?list=" + id);
     const section = [...nodes(data?.contents, "sectionListRenderer")].find(
       (s) => s.targetId === "VL" + id,
     );
     const list = first(data, "playlistVideoListRenderer") || section;
-    const countText = label(
-      first(data, "playlistHeaderRenderer")?.numVideosText,
+    const header = data?.header ?? data;
+    const metadata = first(
+      first(header, "pageHeaderViewModel")?.metadata,
+      "contentMetadataViewModel",
     );
-    const countMatch = /^([\d,]+) videos?$/i.exec(countText);
+    const countLabels = [
+      label(first(header, "playlistHeaderRenderer")?.numVideosText),
+      ...(metadata?.metadataRows ?? []).flatMap((row: Node) =>
+        (row.metadataParts ?? []).map((part: Node) => label(part.text)),
+      ),
+    ];
+    const countMatch = countLabels
+      .map((text) => /^([\d,]+) videos?$/i.exec(text))
+      .find(Boolean);
     const expected = countMatch
       ? Number(countMatch[1]!.replaceAll(",", ""))
       : undefined;
@@ -247,6 +259,8 @@ export function youtube(request: typeof fetch = fetch) {
     let items: Node[] = list.contents ?? [];
     const entries: Entry[] = [],
       seen = new Set<string>();
+    let incomplete = false;
+    let canReadPage = true;
     while (true) {
       const rows: Node[] = items.flatMap(
         (item) => item.itemSectionRenderer?.contents ?? [item],
@@ -272,17 +286,47 @@ export function youtube(request: typeof fetch = fetch) {
       const next = [...nodes(continuation, "continuationCommand")]
         .map((c) => c.token ?? c.innertubeCommand?.continuationCommand?.token)
         .find(Boolean);
-      if (!next) break;
-      if (seen.has(next))
-        throw Error("YouTube repeated a playlist page. Please retry.");
-      seen.add(next);
-      const more = await api("browse", context, { continuation: next });
-      items = first(more, "appendContinuationItemsAction")?.continuationItems;
-      if (!Array.isArray(items))
-        throw Error("Could not read the next playlist page.");
+      if (!next) {
+        incomplete = expected !== undefined && entries.length < expected;
+        break;
+      }
+      try {
+        if (seen.has(next))
+          throw Error("YouTube repeated a playlist page. Please retry.");
+        seen.add(next);
+        const more = await api("browse", context, { continuation: next });
+        items = first(more, "appendContinuationItemsAction")?.continuationItems;
+        if (!Array.isArray(items))
+          throw Error("Could not read the next playlist page.");
+      } catch (error) {
+        if (
+          !entries.length ||
+          (!readPage && !(error instanceof YouTubeHttpError))
+        )
+          throw error;
+        incomplete = true;
+        canReadPage = !(error instanceof YouTubeCooldown);
+        break;
+      }
     }
+    if (incomplete && canReadPage && readPage) {
+      const rendered = await readPage(id, expected).catch(() => []);
+      if (
+        rendered.length > entries.length &&
+        entries.every((e, i) => e.id === rendered[i]?.id)
+      )
+        entries.push(...rendered.slice(entries.length));
+    }
+    const warning =
+      incomplete && (!expected || entries.length < expected)
+        ? "Loaded " +
+          entries.length +
+          (expected ? " of " + expected : "") +
+          " videos. You can export the loaded videos or reload the playlist to try again."
+        : undefined;
     if (!entries.length) throw Error("Playlist has no available videos.");
     return {
+      ...(warning ? { warning } : {}),
       title:
         first(data, "playlistMetadataRenderer")?.title || "YouTube playlist",
       entries,

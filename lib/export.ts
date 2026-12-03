@@ -1,3 +1,4 @@
+import { YouTubeCooldown } from "./youtube-request";
 import { videoUrl, type Entry } from "./source";
 import { preferred, type Track, type Video, type youtube } from "./youtube";
 
@@ -66,6 +67,7 @@ export async function runExport(
   client: ReturnType<typeof youtube>,
   save: (name: string, text: string) => Promise<void>,
   progress: (done: number, title: string) => void,
+  pageTranscript?: (id: string) => Promise<string>,
 ) {
   const { options, entries } = job;
   if (!options.fields.length || !entries.length)
@@ -86,6 +88,7 @@ export async function runExport(
       );
       const captions: Section[] = [];
       if (options.fields.includes("transcript")) {
+        const noticeStart = issues.length;
         const keys =
           job.choices[entry.id] ??
           [preferred(video.tracks)?.key].filter((key): key is string => !!key);
@@ -104,6 +107,7 @@ export async function runExport(
               text: await client.transcript(video, track),
             });
           } catch (error) {
+            if (error instanceof YouTubeCooldown) throw error;
             issues.push(
               entry.title +
                 " · " +
@@ -111,6 +115,24 @@ export async function runExport(
                 " — " +
                 String(error),
             );
+          }
+        }
+        if (!captions.length && !job.choices[entry.id] && pageTranscript) {
+          try {
+            const text = await pageTranscript(entry.id);
+            captions.push({
+              track: {
+                key: "page",
+                name: "YouTube page transcript",
+                language: "",
+                auto: false,
+              },
+              text,
+            });
+            issues.splice(noticeStart);
+          } catch (error) {
+            if (error instanceof YouTubeCooldown) throw error;
+            issues.push(entry.title + " — " + String(error));
           }
         }
       }
@@ -125,6 +147,18 @@ export async function runExport(
           text,
         );
     } catch (error) {
+      if (error instanceof YouTubeCooldown) {
+        issues.push(
+          "YouTube requested a cooldown. Export stopped at video " +
+            (index + 1) +
+            " of " +
+            entries.length +
+            " (" +
+            entry.title +
+            "). Retry the remaining videos later.",
+        );
+        break;
+      }
       issues.push(entry.title + " — " + String(error));
     }
   }

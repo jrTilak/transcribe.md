@@ -11,8 +11,7 @@ export function TrackPicker({
   if (!video.tracks.length)
     return (
       <p role="status">
-        {video.captionIssue ||
-          "No accessible captions. Metadata can still be exported."}
+        The export will check YouTube’s transcript panel for captions.
       </p>
     );
   const selected = keys || [preferred(video.tracks)!.key];

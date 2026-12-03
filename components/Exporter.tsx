@@ -5,8 +5,15 @@ import { youtube, type Video } from "../lib/youtube";
 import { ExportOptions } from "./ExportOptions";
 import { TrackPicker } from "./TrackPicker";
 
+import { browserPlaylist } from "../lib/browser-transcript";
+
 const client = youtube();
-type Loaded = { source: Source; title: string; entries: Entry[] };
+type Loaded = {
+  source: Source;
+  title: string;
+  entries: Entry[];
+  warning?: string;
+};
 export function Exporter() {
   const [url, setUrl] = useState(""),
     [loaded, setLoaded] = useState<Loaded>();
@@ -43,14 +50,20 @@ export function Exporter() {
       const result =
         source.kind === "video"
           ? await client.video(source.id)
-          : await client.playlist(source.id);
+          : await client.playlist(source.id, browserPlaylist);
       if (token !== revision.current) return;
+
       const entries = "entries" in result ? result.entries : [result];
       if ("tracks" in result) {
         setDetails({ [result.id]: result });
         expand(result.id);
       }
-      setLoaded({ source, title: result.title, entries });
+      setLoaded({
+        source,
+        title: result.title,
+        entries,
+        warning: "warning" in result ? result.warning : undefined,
+      });
       select(entries.map((_, i) => i));
     } catch (e) {
       if (token === revision.current) setError(String(e));
@@ -163,7 +176,12 @@ export function Exporter() {
               <>
                 <div className="row">
                   <small>
-                    {selected.length} of {loaded.entries.length} selected
+                    {loaded.warning
+                      ? selected.length + " loaded videos selected"
+                      : selected.length +
+                        " of " +
+                        loaded.entries.length +
+                        " selected"}
                   </small>
                   <button
                     onClick={() =>
@@ -179,6 +197,7 @@ export function Exporter() {
                       : "Select all"}
                   </button>
                 </div>
+                {loaded.warning && <p role="alert">{loaded.warning}</p>}
                 <div className="videos">
                   {loaded.entries.map((v, i) => (
                     <article key={i}>

@@ -6,7 +6,13 @@ export default defineConfig({
     name: "transcribe.md",
     description:
       "Export YouTube video and playlist captions to Markdown or text.",
-    permissions: ["activeTab", "contextMenus", "downloads", "storage"],
+    permissions: [
+      "activeTab",
+      "scripting",
+      "contextMenus",
+      "downloads",
+      "storage",
+    ],
     host_permissions: ["https://www.youtube.com/*"],
     browser_specific_settings: {
       gecko: {
